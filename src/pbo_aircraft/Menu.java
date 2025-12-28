@@ -1,12 +1,11 @@
 package pbo_aircraft;
 
-import java.util.*;
-import java.io.*;
 import java.sql.*;
 import static pbo_aircraft.Main.sc;
 import pbo_aircraft.models.Customer;
 
 public class Menu {
+    
     static Customer loginOrRegister(String passport) {
         try {
             Connection conn = Koneksi.getKoneksi();
@@ -76,78 +75,132 @@ public class Menu {
     }
     
     static void bookingJet(Customer customer) {
-        try {
-            Connection conn = Koneksi.getKoneksi();
-            System.out.print("Jumlah penumpang: ");
-            int pax = sc.nextInt();
-            sc.nextLine();
+    try {
+        Connection conn = Koneksi.getKoneksi();
 
-            System.out.print("Durasi terbang (jam): ");
-            double jam = sc.nextDouble();
-            sc.nextLine();
+        // 1. INPUT KAPASITAS
+        System.out.print("Jumlah penumpang: ");
+        int pax = sc.nextInt();
+        sc.nextLine();
 
-            String sql = """
-                SELECT * FROM pesawat WHERE kapasitas >= ? ORDER BY kapasitas
-                LIMIT 1
-            """;
+        // 2. INPUT TUJUAN
+        System.out.print("Kode ICAO tujuan: ");
+        String destIcao = sc.nextLine().toUpperCase();
 
-            Pesawat pesawat;
-            String kategori;
+        // 3. TAMPILKAN REKOMENDASI
+        String listSql = """
+            SELECT id, kategori, nama_pesawat, kode_registrasi,
+                   kapasitas, harga_sewa, estimasi_waktu
+            FROM pesawat
+            WHERE kapasitas >= ?
+            ORDER BY kapasitas
+        """;
 
-            try (PreparedStatement ps = conn.prepareStatement(sql)) {
-                ps.setInt(1, pax);
-                ResultSet rs = ps.executeQuery();
+        System.out.println("\n=== Rekomendasi Pesawat ===");
 
-                if (!rs.next()) {
-                    System.out.println("Tidak ada pesawat yang sesuai.");
-                    return;
-                }
+        try (PreparedStatement ps = conn.prepareStatement(listSql)) {
+            ps.setInt(1, pax);
+            ResultSet rs = ps.executeQuery();
 
-                kategori = rs.getString("kategori");
-
-                switch (kategori.toLowerCase()) {
-                    case "light jet" ->
-                        pesawat = new LightJet(rs.getInt("id"), rs.getString("nama_pesawat"),
-                                rs.getInt("kapasitas"), rs.getDouble("harga_sewa"));
-                    case "mid-size jet" ->
-                        pesawat = new MidJet(rs.getInt("id"), rs.getString("nama_pesawat"),
-                                rs.getInt("kapasitas"), rs.getDouble("harga_sewa"));
-                    case "heavy jet" ->
-                        pesawat = new HeavyJet(rs.getInt("id"), rs.getString("nama_pesawat"),
-                                rs.getInt("kapasitas"), rs.getDouble("harga_sewa"));
-                    default -> throw new SQLException("Kategori tidak dikenal");
-                }
+            boolean ada = false;
+            while (rs.next()) {
+                ada = true;
+                System.out.println(
+                    rs.getString("kode_registrasi") + " | " +
+                    rs.getString("nama_pesawat") + " | " +
+                    rs.getInt("kapasitas") + " Pax | " +
+                    rs.getDouble("estimasi_waktu") + " Jam"
+                );
             }
 
-            double total = pesawat.hitungBiaya(jam);
-
-            String originIcao = "WIII";
-            String destIcao = "WAAA";
-
-            String insert = """
-                INSERT INTO invoices (id_customers, id_pesawat, origin_icao, dest_icao, total_cost)
-                VALUES (?, ?, ?, ?, ?)
-            """;
-
-            try (PreparedStatement ps = conn.prepareStatement(insert)) {
-                ps.setString(1, customer.getId());
-                ps.setInt(2, pesawat.getId());
-                ps.setString(3, originIcao);
-                ps.setString(4, destIcao);
-                ps.setDouble(5, total);
-                ps.executeUpdate();
+            if (!ada) {
+                System.out.println("Tidak ada pesawat yang sesuai.");
+                return;
             }
-
-            System.out.println("\n=== BOOKING BERHASIL ===");
-            System.out.println("Pesawat  : " + pesawat.getNamaPesawat());
-            System.out.println("Kategori : " + kategori);
-            System.out.println("Durasi   : " + jam + " jam");
-            System.out.println("Total    : Rp " + total);
-
-        } catch (SQLException e) {
-            System.out.println("Error booking: " + e.getMessage());
         }
+
+        // 4. PILIH PESAWAT
+        System.out.print("\nPilih kode registrasi pesawat: ");
+        String kodeReg = sc.nextLine().toUpperCase();
+
+        String detailSql = "SELECT * FROM pesawat WHERE kode_registrasi = ?";
+
+        Pesawat pesawat;
+        String kategori;
+
+        try (PreparedStatement ps = conn.prepareStatement(detailSql)) {
+            ps.setString(1, kodeReg);
+            ResultSet rs = ps.executeQuery();
+
+            if (!rs.next()) {
+                System.out.println("Pesawat tidak ditemukan.");
+                return;
+            }
+
+            kategori = rs.getString("kategori");
+
+            switch (kategori.toLowerCase()) {
+                case "light jet" ->
+                    pesawat = new LightJet(
+                        rs.getInt("id"),
+                        rs.getString("nama_pesawat"),
+                        rs.getInt("kapasitas"),
+                        rs.getDouble("harga_sewa"),
+                        rs.getDouble("estimasi_waktu")
+                    );
+                case "mid-size jet" ->
+                    pesawat = new MidJet(
+                        rs.getInt("id"),
+                        rs.getString("nama_pesawat"),
+                        rs.getInt("kapasitas"),
+                        rs.getDouble("harga_sewa"),
+                        rs.getDouble("estimasi_waktu")
+                    );
+                case "heavy jet" ->
+                    pesawat = new HeavyJet(
+                        rs.getInt("id"),
+                        rs.getString("nama_pesawat"),
+                        rs.getInt("kapasitas"),
+                        rs.getDouble("harga_sewa"),
+                        rs.getDouble("estimasi_waktu")
+                    );
+                default -> throw new SQLException("Kategori tidak dikenal");
+            }
+        }
+
+        // 5. HITUNG BIAYA OTOMATIS
+        double jam = pesawat.getEstimasiWaktu();
+        double total = pesawat.hitungBiaya(jam);
+
+        // 6. SIMPAN INVOICE
+        String originIcao = "WIHH"; // Halim
+
+        String insert = """
+            INSERT INTO invoices
+            (id_customers, id_pesawat, origin_icao, dest_icao, total_cost)
+            VALUES (?, ?, ?, ?, ?)
+        """;
+
+        try (PreparedStatement ps = conn.prepareStatement(insert)) {
+            ps.setString(1, customer.getId());
+            ps.setInt(2, pesawat.getId());
+            ps.setString(3, originIcao);
+            ps.setString(4, destIcao);
+            ps.setDouble(5, total);
+            ps.executeUpdate();
+        }
+
+        // 7. OUTPUT
+        System.out.println("\n=== BOOKING BERHASIL ===");
+        System.out.println("Pesawat        : " + pesawat.getNamaPesawat());
+        System.out.println("Durasi         : " + jam + " Jam");
+        System.out.println("Total Biaya    : Rp " + total);
+
+    } catch (SQLException e) {
+        System.out.println("Error booking: " + e.getMessage());
     }
+}
+
     
     static void lihatInvoice(Customer customer) {
         Connection conn = Koneksi.getKoneksi();
